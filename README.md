@@ -1,12 +1,12 @@
 # URL Analyser
 
-A Python script that uses the **OpenAI Responses API** (`gpt-4o-mini`) with **function calling** and **strict Structured Outputs** to fetch JSON user records from an allowlisted HTTPS URL and produce a schema-validated analysis report.
+A Python script that uses the **OpenAI Responses API** (`gpt-4o-mini`) with **function calling** and **strict Structured Outputs** to fetch JSON user records from a URL and produce a schema-validated analysis report.
 
 ## Project Structure
 
 ```text
 url_analyser/
-├── app.py      # Main script: schemas, allowlisted fetcher, and OpenAI orchestration
+├── app.py      # Main script: schemas, HTTP fetcher, and OpenAI orchestration
 ├── .env        # Local environment variables (e.g., OPENAI_API_KEY) — do not commit
 └── README.md   # Architecture, code explanation, and setup instructions
 ```
@@ -28,9 +28,8 @@ sequenceDiagram
     App->>OAI: responses.create(input, tools=TOOLS)
     OAI-->>App: function_call(name="fetch_users", arguments={"url": ...}, call_id)
 
-    Note over App,Target: Step B: Validate & execute tool locally
+    Note over App,Target: Step B: Execute tool locally
     App->>Fetch: fetch_users(args["url"])
-    Fetch->>Fetch: Check HTTPS scheme & ALLOWED_HOSTS
     Fetch->>Target: GET /users (timeout=15s)
     Target-->>Fetch: JSON user records
     Fetch-->>App: {"count": N, "users": [...]}
@@ -45,20 +44,18 @@ sequenceDiagram
 
 | Component | Location | Responsibility |
 | --- | --- | --- |
-| `load_dotenv()` / `client` | `app.py:7-8` | Loads `.env` and initializes `OpenAI()` using the `OPENAI_API_KEY` environment variable. |
-| `ALLOWED_HOSTS` | `app.py:10` | Allowlist (`{"jsonplaceholder.typicode.com"}`) restricting outbound HTTP requests. |
-| `TOOLS` | `app.py:13-31` | Raw JSON Schema declaring the `fetch_users` function tool (`strict: True`). |
-| `ANALYSIS_FORMAT` | `app.py:34-67` | Raw JSON Schema (`users_analysis`, `strict: True`) enforcing the final response shape. |
-| `fetch_users(url)` | `app.py:70-78` | Validates URL scheme/host, fetches JSON over HTTP with a 15s timeout, returns count and records. |
-| `analyze_users_url(url)` | `app.py:81-124` | Coordinates the 3-step OpenAI Responses API flow and parses the final JSON output. |
-| `__main__` block | `app.py:127-129` | Invokes `analyze_users_url()` with the default demo endpoint and pretty-prints the result. |
+| `load_dotenv()` / `client` | `app.py:6-7` | Loads `.env` and initializes `OpenAI()` using the `OPENAI_API_KEY` environment variable. |
+| `TOOLS` | `app.py:10-28` | Raw JSON Schema declaring the `fetch_users` function tool (`strict: True`). |
+| `ANALYSIS_FORMAT` | `app.py:31-64` | Raw JSON Schema (`users_analysis`, `strict: True`) enforcing the final response shape. |
+| `fetch_users(url)` | `app.py:67-71` | Fetches JSON over HTTP/HTTPS with a 15s timeout and returns count and records. |
+| `analyze_users_url(url)` | `app.py:74-117` | Coordinates the 3-step OpenAI Responses API flow and parses the final JSON output. |
+| `__main__` block | `app.py:120-122` | Invokes `analyze_users_url()` with the default demo endpoint and pretty-prints the result. |
 
 ## Detailed Code Explanation
 
-### 1. Imports, Client, and Host Allowlist
-- Uses `json` for serialization/parsing, `urllib.parse.urlparse` for URL inspection, `requests` for HTTP calls, `dotenv.load_dotenv` to load `.env`, and `openai.OpenAI` for API access.
+### 1. Imports and Client Setup
+- Uses `json` for serialization/parsing, `requests` for HTTP calls, `dotenv.load_dotenv` to load `.env`, and `openai.OpenAI` for API access.
 - `load_dotenv()` loads variables from a local `.env` file before `client = OpenAI()` reads `OPENAI_API_KEY`.
-- `ALLOWED_HOSTS` restricts `fetch_users` to `jsonplaceholder.typicode.com` so the model cannot request arbitrary URLs.
 
 ### 2. Raw JSON Schemas (`TOOLS` and `ANALYSIS_FORMAT`)
 Instead of Pydantic models, the script defines raw JSON Schemas directly with `strict: True` and `additionalProperties: False`:
@@ -71,11 +68,9 @@ Instead of Pydantic models, the script defines raw JSON Schemas directly with `s
   - `companies` (`array` of `string`)
   - `key_observations` (`array` of `string`)
 
-### 3. Safe Data Fetching (`fetch_users`)
-1. Parses the URL with `urlparse(url)`.
-2. Rejects any URL whose scheme is not `https` or whose hostname is not in `ALLOWED_HOSTS` by raising `ValueError`.
-3. Performs `requests.get(url, timeout=15)` and calls `resp.raise_for_status()` to fail on HTTP error responses.
-4. Returns `{"count": len(users), "users": users}`.
+### 3. Data Fetching (`fetch_users`)
+1. Performs `requests.get(url, timeout=15)` and calls `resp.raise_for_status()` to fail on HTTP error responses.
+2. Parses the response body as JSON and returns `{"count": len(users), "users": users}`.
 
 ### 4. Orchestration (`analyze_users_url`)
 - **Step A**: Sends the user prompt and `TOOLS` definition to `gpt-4o-mini` via `client.responses.create`, letting the model emit a `fetch_users` tool call.
@@ -86,7 +81,7 @@ Instead of Pydantic models, the script defines raw JSON Schemas directly with `s
 ### 5. Notes & Current Limitations
 - **Single tool-call turn**: Step B handles one batch of `function_call` items rather than looping over multiple sequential tool calls.
 - **Fallback when no tool call occurs**: If `tool_outputs` is empty, Step C is skipped and `json.loads(response.output_text)` runs on an unconstrained response, which can raise `json.JSONDecodeError`.
-- **Redirect & payload validation**: `fetch_users` checks the initial URL against `ALLOWED_HOSTS`, but `requests.get` follows HTTP redirects by default, and the response JSON is assumed to be a sequence supporting `len(users)`.
+- **No URL allowlist / payload validation**: `fetch_users` accepts any URL supported by `requests` (HTTP/HTTPS), which introduces SSRF risk if exposed to untrusted input, and assumes the response JSON is a sequence supporting `len(users)`.
 - **No dependency manifest**: Install packages manually (`openai`, `requests`, `python-dotenv`).
 
 ## Steps to Initiate and Run the Code
@@ -163,10 +158,9 @@ By default, `app.py` analyzes `https://jsonplaceholder.typicode.com/users` and p
 
 ## Customizing the Target URL
 
-1. Add the target domain to `ALLOWED_HOSTS` in [app.py](app.py) (must be served over `https`).
-2. Update the URL passed to `analyze_users_url(...)` in the `if __name__ == "__main__":` block, or import `analyze_users_url` from another module:
-   ```python
-   from app import analyze_users_url
+Update the URL passed to `analyze_users_url(...)` in the `if __name__ == "__main__":` block, or import `analyze_users_url` from another module:
+```python
+from app import analyze_users_url
 
-   report = analyze_users_url("https://jsonplaceholder.typicode.com/users")
-   ```
+report = analyze_users_url("https://jsonplaceholder.typicode.com/users")
+```

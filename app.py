@@ -1,5 +1,4 @@
 import json
-from urllib.parse import urlparse
 import requests
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -7,14 +6,12 @@ from openai import OpenAI
 load_dotenv()
 client = OpenAI()
 
-ALLOWED_HOSTS = {"jsonplaceholder.typicode.com"}
-
 # 1. Raw JSON Schema for the tool (function calling)
 TOOLS = [
     {
         "type": "function",
         "name": "fetch_users",
-        "description": "Fetch JSON user records from an allowlisted HTTPS URL.",
+        "description": "Fetch JSON user records from a URL.",
         "strict": True,
         "parameters": {
             "type": "object",
@@ -69,10 +66,6 @@ ANALYSIS_FORMAT = {
 
 
 def fetch_users(url: str) -> dict:
-    parsed = urlparse(url)
-    if parsed.scheme != "https" or parsed.hostname not in ALLOWED_HOSTS:
-        raise ValueError(f"URL not allowed: {url}")
-
     resp = requests.get(url, timeout=15)
     resp.raise_for_status()
     users = resp.json()
