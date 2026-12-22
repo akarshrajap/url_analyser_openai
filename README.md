@@ -13,43 +13,30 @@ url_analyser/
 
 ## Code Architecture
 
-The entire pipeline lives in [app.py](app.py) and executes a three-step request/response cycle (**Step A → Step B → Step C**) powered by `client.responses.create`:
+[app.py](app.py) runs a simple three-step flow inside `analyze_users_url()`:
 
 ```mermaid
-sequenceDiagram
-    participant Main as __main__ / Caller
-    participant App as analyze_users_url()
-    participant Fetch as fetch_users()
-    participant OAI as OpenAI Responses API (gpt-4o-mini)
-    participant Target as jsonplaceholder.typicode.com
-
-    Main->>App: url
-    Note over App,OAI: Step A: Request with tool schema
-    App->>OAI: responses.create(input, tools=TOOLS)
-    OAI-->>App: function_call(name="fetch_users", arguments={"url": ...}, call_id)
-
-    Note over App,Target: Step B: Execute tool locally
-    App->>Fetch: fetch_users(args["url"])
-    Fetch->>Target: GET /users (timeout=15s)
-    Target-->>Fetch: JSON user records
-    Fetch-->>App: {"count": N, "users": [...]}
-
-    Note over App,OAI: Step C: Send tool output + enforce output schema
-    App->>OAI: responses.create(previous_response_id, input=tool_outputs, tools=TOOLS, text={"format": ANALYSIS_FORMAT})
-    OAI-->>App: Structured JSON matching users_analysis
-    App-->>Main: json.loads(response.output_text)
+flowchart LR
+    A["Target URL"] --> B["Step A: OpenAI picks fetch_users"]
+    B --> C["Step B: fetch_users gets JSON"]
+    C --> D["Step C: OpenAI analyzes data"]
+    D --> E["Structured JSON Report"]
 ```
+
+1. **Step A** — Sends the URL and `TOOLS` schema to OpenAI (`gpt-4o-mini`); the model requests `fetch_users`.
+2. **Step B** — Calls `fetch_users(url)` locally with `requests.get()` to download the JSON records.
+3. **Step C** — Sends the fetched data back to OpenAI with `ANALYSIS_FORMAT` to return a structured JSON report.
 
 ### Key Components
 
-| Component | Location | Responsibility |
+| Component | Location | Role |
 | --- | --- | --- |
-| `load_dotenv()` / `client` | `app.py:6-7` | Loads `.env` and initializes `OpenAI()` using the `OPENAI_API_KEY` environment variable. |
-| `TOOLS` | `app.py:10-28` | Raw JSON Schema declaring the `fetch_users` function tool (`strict: True`). |
-| `ANALYSIS_FORMAT` | `app.py:31-64` | Raw JSON Schema (`users_analysis`, `strict: True`) enforcing the final response shape. |
-| `fetch_users(url)` | `app.py:67-71` | Fetches JSON over HTTP/HTTPS with a 15s timeout and returns count and records. |
-| `analyze_users_url(url)` | `app.py:74-117` | Coordinates the 3-step OpenAI Responses API flow and parses the final JSON output. |
-| `__main__` block | `app.py:120-122` | Invokes `analyze_users_url()` with the default demo endpoint and pretty-prints the result. |
+| `load_dotenv()` / `client` | `app.py:6-7` | Loads `.env` and initializes the OpenAI client. |
+| `TOOLS` | `app.py:10-28` | Tool schema for `fetch_users`. |
+| `ANALYSIS_FORMAT` | `app.py:31-64` | Output JSON schema (`users_analysis`). |
+| `fetch_users(url)` | `app.py:67-71` | Fetches JSON from the URL (15s timeout). |
+| `analyze_users_url(url)` | `app.py:74-117` | Runs Steps A → B → C and parses the JSON output. |
+| `__main__` block | `app.py:120-122` | Runs the default URL and prints the result. |
 
 ## Detailed Code Explanation
 
